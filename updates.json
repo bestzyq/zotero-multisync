@@ -23,6 +23,17 @@
               "strict_max_version": "11.*.*"
             }
           }
+        },
+        {
+          "version": "0.4.0",
+          "update_link": "https://cnb.cool/bestzyq/zotero-multisync/-/releases/download/v0.4.0/zotero-multisync-0.4.0.xpi",
+          "update_hash": "sha256:4c664df8582b470dbb734a4f09f3d3b3abc48a93e04586da32f5a536569db7e4",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "10.0",
+              "strict_max_version": "11.*.*"
+            }
+          }
         }
       ]
     }
