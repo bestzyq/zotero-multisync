@@ -34,16 +34,29 @@
     return el;
   }
 
+  const CSTCLOUD_WEBDAV_URL = "https://data.cstcloud.cn/dav";
+  const DEFAULT_360_WEBDAV_URL = "https://openapi.eyun.360.cn/dav";
+  const SOURCE_TYPE_OPTIONS = [
+    ["cstcloud", "中国科技云数据胶囊"],
+    ["360", "360AI云盘"],
+    ["webdav", "WebDAV（自定义）"],
+    ["s3", "S3 兼容对象存储（自定义）"]
+  ];
+  const SOURCE_TYPE_LABELS = Object.fromEntries(SOURCE_TYPE_OPTIONS);
+
+  function sourceTypeLabel(type) {
+    return SOURCE_TYPE_LABELS[type] || "WebDAV（自定义）";
+  }
+
   function normalizeSource(source, defaultType, defaultName) {
-    const type = source && (source.type === "s3" || source.type === "webdav" || source.type === "360")
-      ? source.type
-      : defaultType;
+    const allowed = ["cstcloud", "360", "s3", "webdav"];
+    const type = source && allowed.includes(source.type) ? source.type : defaultType;
     if (type === "360") {
       return {
         type: "360",
         name: (source && source.name) || defaultName,
         prefix: (source && source.prefix) || "",
-        url: (source && source.url) || "",
+        url: (source && source.url) || DEFAULT_360_WEBDAV_URL,
         username: (source && source.username) || "",
         password: (source && source.password) || "",
         maxFileBytes: Number(source && source.maxFileBytes) || 0
@@ -63,6 +76,16 @@
         forcePathStyle: !source || source.forcePathStyle !== false
       };
     }
+    if (type === "cstcloud") {
+      return {
+        type: "cstcloud",
+        name: (source && source.name) || defaultName,
+        prefix: (source && source.prefix) || "",
+        url: (source && source.url) || CSTCLOUD_WEBDAV_URL,
+        username: (source && source.username) || "",
+        password: (source && source.password) || ""
+      };
+    }
     return {
       type: "webdav",
       name: (source && source.name) || defaultName,
@@ -80,7 +103,7 @@
         type: "360",
         name: source.name || "360AI云盘",
         prefix: source.prefix || "",
-        url: source.url || "",
+        url: source.url || DEFAULT_360_WEBDAV_URL,
         username: source.username || "",
         password: source.password || "",
         maxFileBytes: Number(source.maxFileBytes) || 0
@@ -98,6 +121,16 @@
         secretAccessKey: source.secretAccessKey || "",
         sessionToken: source.sessionToken || "",
         forcePathStyle: !!source.forcePathStyle
+      };
+    }
+    if (source.type === "cstcloud") {
+      return {
+        type: "cstcloud",
+        name: source.name || "中国科技云数据胶囊",
+        prefix: source.prefix || "",
+        url: source.url || CSTCLOUD_WEBDAV_URL,
+        username: source.username || "",
+        password: source.password || ""
       };
     }
     return {
@@ -129,9 +162,7 @@
     const card = h("div", { class: "zms-source" });
 
     const header = h("div", { class: "zms-source-header" });
-    const typeName = source.type === "s3"
-      ? "S3 兼容对象存储"
-      : source.type === "360" ? "360AI云盘" : "WebDAV";
+    const typeName = sourceTypeLabel(source.type);
     header.appendChild(h("span", null, typeName));
     if (options.removable) {
       const removeBtn = h("button", {
@@ -145,14 +176,15 @@
     card.appendChild(header);
 
     const typeSelect = h("select");
-    for (const [value, label] of [["webdav", "WebDAV"], ["s3", "S3 兼容对象存储"], ["360", "360AI云盘"]]) {
+    for (const [value, label] of SOURCE_TYPE_OPTIONS) {
       const opt = h("option", { value }, label);
       if (value === source.type) opt.selected = true;
       typeSelect.appendChild(opt);
     }
     typeSelect.addEventListener("change", () => {
       const nextType = typeSelect.value;
-      const switched = normalizeSource(source, nextType, source.name || (options.removable ? "备源" : "主源"));
+      if (nextType === source.type) return;
+      const switched = normalizeSource(null, nextType, source.name || (options.removable ? "备源" : "主源"));
       switched.name = source.name || switched.name;
       switched.prefix = source.prefix || "";
       Object.keys(source).forEach(key => delete source[key]);
@@ -236,16 +268,30 @@
       }));
       card.appendChild(field(
         "WebDAV 地址（登录/导入后自动填入）",
-        makeTextInput(source.url, v => { source.url = v; }, "text", "https://openapi.eyun.360.cn/dav")
+        makeTextInput(source.url, v => { source.url = v; }, "text", DEFAULT_360_WEBDAV_URL)
       ));
       card.appendChild(grid(
         field("用户名（登录/导入后自动填入）", makeTextInput(source.username, v => { source.username = v; })),
         field("密码（360 云盘密码）", makeTextInput(source.password, v => { source.password = v; }, "password"))
       ));
     }
+    else if (source.type === "cstcloud") {
+      card.appendChild(h("p", {
+        class: "zms-hint",
+        text: "中国科技云数据胶囊使用 WebDAV 接口，地址已预填；如账号提供的是其他胶囊地址可直接修改。"
+      }));
+      card.appendChild(field(
+        "WebDAV URL（数据胶囊）",
+        makeTextInput(source.url, v => { source.url = v; }, "text", CSTCLOUD_WEBDAV_URL)
+      ));
+      card.appendChild(grid(
+        field("用户名", makeTextInput(source.username, v => { source.username = v; })),
+        field("密码 / 应用密码", makeTextInput(source.password, v => { source.password = v; }, "password"))
+      ));
+    }
     else {
       card.appendChild(field(
-        "WebDAV URL（例如 https://dav.jianguoyun.com/dav/）",
+        "WebDAV URL（自定义，例如 https://dav.jianguoyun.com/dav/）",
         makeTextInput(source.url, v => { source.url = v; }, "text", "https://.../dav/")
       ));
       card.appendChild(grid(
@@ -310,7 +356,7 @@
 
   function renderPrimary() {
     if (!primarySource) {
-      primarySource = normalizeSource(null, "webdav", "主源");
+      primarySource = normalizeSource(null, "cstcloud", "主源");
     }
     els.primary.textContent = "";
     renderSource(els.primary, primarySource, {
@@ -396,7 +442,8 @@
       isError = true;
     }
     else if (st.lastSummary) {
-      text = `上次同步${st.lastSync ? "（" + st.lastSync + "）" : ""}：${st.lastSummary}`;
+      const lastSync = st.lastSyncLocal || st.lastSync;
+      text = `上次同步${lastSync ? "（" + lastSync + "）" : ""}：${st.lastSummary}`;
     }
     else {
       text = "尚未同步。请先填写主源/备源并保存配置。";
@@ -497,7 +544,7 @@
 
   function bindEvents() {
     els.addBackup.addEventListener("click", () => {
-      backups.push(normalizeSource(null, "webdav", `备源 ${backups.length + 1}`));
+      backups.push(normalizeSource(null, "cstcloud", `备源 ${backups.length + 1}`));
       renderBackups();
     });
     els.save.addEventListener("click", onSave);

@@ -135,6 +135,16 @@ test("service startup loads config, registers pane/menu/observer and preserves d
     const status = service.getStatus();
     assert.equal(status.config.primary.name, "main");
     assert.equal(status.syncing, false);
+
+    const cstStore = service.createStore({
+      type: "cstcloud",
+      name: "",
+      url: "",
+      username: "u",
+      password: "p"
+    });
+    assert.equal(cstStore.name, "中国科技云数据胶囊");
+    assert.equal(cstStore.baseUrl, "https://data.cstcloud.cn/dav/");
     assert.equal(
       service._getUserAgent(),
       "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Zotero/10.0.11"

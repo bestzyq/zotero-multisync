@@ -167,6 +167,15 @@
     return new Date().toISOString();
   }
 
+  function formatLocalTimestamp(iso) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return String(iso);
+    const pad = value => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+      + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
   function maxIso(a, b) {
     if (!a) return b || null;
     if (!b) return a;
@@ -209,6 +218,7 @@
     normalizeEtag,
     decodeXmlEntities,
     nowIso,
+    formatLocalTimestamp,
     maxIso,
     delay,
     encodePathSegments,

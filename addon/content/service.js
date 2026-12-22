@@ -54,7 +54,7 @@
   class MultiSyncService {
     constructor() {
       this.pluginID = "zotero-multisync@bestzyq.dev";
-      this.version = "0.3.2";
+      this.version = "0.3.3";
       this.rootURI = "";
       this.config = null;
       this.state = null;
@@ -319,37 +319,68 @@
       }
       if (this._boundWindows.has(window)) return;
       const doc = window.document;
-      const button = doc.getElementById("zotero-tb-sync");
-      if (!button) return;
-      const tooltip = doc.getElementById("zotero-tb-sync-tooltip");
-      const labelEl = doc.getElementById("zotero-tb-sync-label");
-      const statusEl = doc.getElementById("zotero-tb-sync-status");
-      const lastSyncEl = doc.getElementById("zotero-tb-sync-last-sync");
+      const current = doc.getElementById("zotero-tb-sync");
+      if (!current || !current.parentNode) return;
+      const currentTooltip = current.querySelector("tooltip");
+      const nativeTooltipId = (currentTooltip
+        && (currentTooltip.getAttribute("data-zms-native-id") || currentTooltip.id))
+        || "zotero-tb-sync-tooltip";
+      const nativeCommand = current.getAttribute("oncommand")
+        || current.getAttribute("data-zms-orig-oncommand")
+        || "ZoteroPane.sync()";
+
+      // Replace the native button with a clone. Listeners left on the old node by
+      // a previous plugin version (whose sandbox may already be dead) are detached
+      // with it, so a hot upgrade can't leave "can't access dead object" handlers.
+      const button = current.cloneNode(true);
+      button.removeAttribute("oncommand");
+      button.removeAttribute("status");
+      try {
+        button.oncommand = null;
+      }
+      catch (e) {}
+      const tooltip = button.querySelector("tooltip");
+      const labelEl = button.querySelector("#zotero-tb-sync-label");
+      const statusEl = button.querySelector("#zotero-tb-sync-status");
+      const lastSyncEl = button.querySelector("#zotero-tb-sync-last-sync");
       const messagesEl = tooltip ? tooltip.querySelector(".sync-button-tooltip-messages") : null;
 
-      const saveOrig = (name, value) => {
+      const setOrig = (name, value) => {
         const attr = `data-zms-orig-${name}`;
         if (!button.hasAttribute(attr)) {
           button.setAttribute(attr, value === null || value === undefined ? "" : String(value));
         }
       };
-      saveOrig("oncommand", button.getAttribute("oncommand"));
-      saveOrig("aria-label", button.getAttribute("aria-label"));
-      saveOrig("label-value", labelEl ? labelEl.value : "");
-      saveOrig("tooltip-show", tooltip ? tooltip.getAttribute("onpopupshowing") : "");
-      saveOrig("tooltip-hide", tooltip ? tooltip.getAttribute("onpopuphiding") : "");
-      saveOrig("status-class", statusEl ? statusEl.getAttribute("class") : "");
-      saveOrig("status-hidden", statusEl ? statusEl.hidden : true);
-      saveOrig("last-class", lastSyncEl ? lastSyncEl.getAttribute("class") : "");
-      saveOrig("msg-class", messagesEl ? messagesEl.getAttribute("class") : "");
+      const currentLabel = current.querySelector("#zotero-tb-sync-label");
+      const currentStatus = current.querySelector("#zotero-tb-sync-status");
+      const currentLastSync = current.querySelector("#zotero-tb-sync-last-sync");
+      const currentMessages = currentTooltip
+        ? currentTooltip.querySelector(".sync-button-tooltip-messages")
+        : null;
+      setOrig("oncommand", nativeCommand);
+      setOrig("aria-label", current.getAttribute("aria-label"));
+      setOrig("label-value", currentLabel ? currentLabel.value : "");
+      setOrig("tooltip-show", currentTooltip
+        ? currentTooltip.getAttribute("onpopupshowing")
+          || currentTooltip.getAttribute("data-zms-orig-tooltip-show")
+        : "");
+      setOrig("tooltip-hide", currentTooltip
+        ? currentTooltip.getAttribute("onpopuphiding")
+          || currentTooltip.getAttribute("data-zms-orig-tooltip-hide")
+        : "");
+      setOrig("status-class", currentStatus ? currentStatus.getAttribute("class") : "");
+      setOrig("status-hidden", currentStatus ? currentStatus.hidden : true);
+      setOrig("last-class", currentLastSync ? currentLastSync.getAttribute("class") : "");
+      setOrig("msg-class", currentMessages ? currentMessages.getAttribute("class") : "");
 
       button.setAttribute("data-zms-owner", this._instanceId);
-      try {
-        button.oncommand = null;
-      }
-      catch (e) {}
-      button.removeAttribute("oncommand");
       if (tooltip) {
+        if (!tooltip.hasAttribute("data-zms-native-id")) {
+          tooltip.setAttribute("data-zms-native-id", nativeTooltipId);
+        }
+        // A different id keeps a stale document tooltip listener from an older build
+        // matching the new tooltip during the first hot upgrade.
+        tooltip.id = `${nativeTooltipId}-zms`;
         tooltip.removeAttribute("onpopupshowing");
         tooltip.removeAttribute("onpopuphiding");
       }
@@ -359,15 +390,8 @@
       if (messagesEl) messagesEl.removeAttribute("class");
 
       const instanceId = this._instanceId;
-      // Capture on the document so our handler runs before any compiled
-      // XUL oncommand handler still attached to the button.
-      const onDocumentCommand = (event) => {
+      const onCommand = (event) => {
         try {
-          const target = event.target;
-          const hit = target === button
-            || (target && typeof target.closest === "function"
-                && target.closest("#zotero-tb-sync") === button);
-          if (!hit) return;
           if (button.getAttribute("data-zms-owner") !== instanceId) return;
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -380,29 +404,27 @@
           catch (e2) {}
         }
       };
-      const onDocumentTooltipShowing = (event) => {
+      const onTooltipShowing = (event) => {
         try {
-          const target = event.target;
-          if (!target || target.id !== "zotero-tb-sync-tooltip") return;
           if (button.getAttribute("data-zms-owner") !== instanceId) return;
           event.stopImmediatePropagation();
           this._updateSyncButton(window);
         }
         catch (e) {}
       };
-      doc.addEventListener("command", onDocumentCommand, true);
-      doc.addEventListener("popupshowing", onDocumentTooltipShowing, true);
+      button.addEventListener("command", onCommand);
+      if (tooltip) tooltip.addEventListener("popupshowing", onTooltipShowing);
 
+      current.parentNode.replaceChild(button, current);
       this._boundWindows.set(window, {
-        doc,
         button,
         tooltip,
         labelEl,
         statusEl,
         lastSyncEl,
         messagesEl,
-        onDocumentCommand,
-        onDocumentTooltipShowing
+        onCommand,
+        onTooltipShowing
       });
       this._updateSyncButton(window);
     }
@@ -412,25 +434,19 @@
       if (!rec) return;
       this._boundWindows.delete(window);
       const {
-        doc,
         button,
         tooltip,
         labelEl,
         statusEl,
         lastSyncEl,
         messagesEl,
-        onDocumentCommand,
-        onDocumentTooltipShowing
+        onCommand,
+        onTooltipShowing
       } = rec;
       if (!button) return;
-      // Always remove this instance's listeners, even if a newer instance has already
-      // taken over the same button. Otherwise a dead sandbox listener can remain and
-      // produce "can't access dead object" on click.
       try {
-        if (doc) {
-          doc.removeEventListener("command", onDocumentCommand, true);
-          doc.removeEventListener("popupshowing", onDocumentTooltipShowing, true);
-        }
+        button.removeEventListener("command", onCommand);
+        if (tooltip) tooltip.removeEventListener("popupshowing", onTooltipShowing);
       }
       catch (e) {}
       let owner = null;
@@ -440,15 +456,16 @@
       catch (e) {
         return;
       }
-      if (owner !== this._instanceId) {
-        return;
-      }
+      if (owner !== this._instanceId) return;
       try {
         button.removeAttribute("status");
         button.removeAttribute("data-zms-owner");
         const origCommand = button.getAttribute("data-zms-orig-oncommand");
-        if (origCommand) button.setAttribute("oncommand", origCommand);
+        button.setAttribute("oncommand", origCommand || "ZoteroPane.sync()");
         if (tooltip) {
+          const nativeId = tooltip.getAttribute("data-zms-native-id") || "zotero-tb-sync-tooltip";
+          tooltip.id = nativeId;
+          tooltip.removeAttribute("data-zms-native-id");
           const show = button.getAttribute("data-zms-orig-tooltip-show");
           const hide = button.getAttribute("data-zms-orig-tooltip-hide");
           if (show) tooltip.setAttribute("onpopupshowing", show);
@@ -456,7 +473,8 @@
         }
         if (labelEl) labelEl.value = button.getAttribute("data-zms-orig-label-value") || "";
         const aria = button.getAttribute("data-zms-orig-aria-label");
-        if (aria !== null) button.setAttribute("aria-label", aria);
+        if (aria) button.setAttribute("aria-label", aria);
+        else button.removeAttribute("aria-label");
         if (statusEl) {
           statusEl.setAttribute("class", button.getAttribute("data-zms-orig-status-class") || "");
           statusEl.hidden = button.getAttribute("data-zms-orig-status-hidden") !== "false";
@@ -524,7 +542,7 @@
       }
       if (lastSyncEl) {
         lastSyncEl.value = this.lastSync
-          ? `上次同步（${this.lastSync}）：${this.lastSummary || ""}`
+          ? `上次同步（${Util.formatLocalTimestamp(this.lastSync)}）：${this.lastSummary || ""}`
           : "尚未同步";
       }
       if (messagesEl) {
@@ -697,8 +715,14 @@
       if (!source || !source.type) {
         throw new Util.ZmsError("同步源配置缺少类型", "ERR_BAD_CONFIG");
       }
-      if (source.type === "webdav") {
-        return new WebDav.WebDavStore(source);
+      if (source.type === "webdav" || source.type === "cstcloud") {
+        const cfg = source.type === "cstcloud"
+          ? Object.assign({}, source, {
+              name: source.name || "中国科技云数据胶囊",
+              url: source.url || "https://data.cstcloud.cn/dav"
+            })
+          : source;
+        return new WebDav.WebDavStore(cfg);
       }
       if (source.type === "s3") {
         return new S3.S3Store(source);
@@ -1320,6 +1344,7 @@
         syncing: !!this._syncPromise,
         phase: this.currentPhase,
         lastSync: this.lastSync,
+        lastSyncLocal: Util.formatLocalTimestamp(this.lastSync),
         lastError: this.lastError ? (this.lastError.message || String(this.lastError)) : null,
         lastSummary: this.lastSummary,
         logs: this._logs.slice(),

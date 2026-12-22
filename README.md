@@ -55,14 +55,19 @@
 
 ### 各源配置说明
 
-#### WebDAV
+#### 中国科技云数据胶囊
+
+- 源类型选择「中国科技云数据胶囊」，WebDAV 地址默认预填 `https://data.cstcloud.cn/dav`
+- 填写数据胶囊的用户名与密码；如账号提供的是其他胶囊地址，可直接修改
+
+#### WebDAV（自定义）
 
 - URL：例如 `https://dav.jianguoyun.com/dav/` 或 `https://data.cstcloud.cn/dav`
-- 用户名 / 密码：WebDAV 账号或应用密码
+- 用户名 / 密码：坚果云账号或应用密码（其他 WebDAV 服务填对应账号与应用密码）
 - 远端目录前缀：留空使用全局前缀（默认 `zotero-multisync`）
 - 远端文件布局：`<prefix>/manifest.prop` 与 `<prefix>/files/<附件KEY>.zip`
 
-#### S3 兼容对象存储
+#### S3 兼容对象存储（自定义）
 
 - Endpoint：例如 `https://s3.amazonaws.com` 或 `http://127.0.0.1:9000`
 - Region、Bucket、Access Key ID、Secret Access Key
@@ -99,7 +104,7 @@
 环境：Node.js 24+，Linux（构建需要 `zip` 命令）
 
 ```bash
-npm test        # 运行 28 项自动化测试
+npm test        # 运行 30 项自动化测试
 npm run build   # 生成 dist/zotero-multisync-<version>.xpi
 ```
 
