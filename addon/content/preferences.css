@@ -1,0 +1,169 @@
+.zms-root {
+  font-family: inherit;
+  max-width: 780px;
+  padding: 4px 2px 24px 2px;
+  color: var(--fill-primary, inherit);
+}
+
+.zms-root h2 {
+  margin: 0 0 6px 0;
+  font-size: 1.25em;
+}
+
+.zms-root h3 {
+  margin: 0 0 10px 0;
+  font-size: 1.05em;
+}
+
+.zms-hint {
+  opacity: 0.75;
+  font-size: 0.92em;
+  margin: 4px 0 10px 0;
+  line-height: 1.5;
+}
+
+.zms-warning {
+  background: color-mix(in srgb, #d97706 18%, transparent);
+  border: 1px solid #d97706;
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 8px 0 12px 0;
+  line-height: 1.5;
+  font-size: 0.92em;
+}
+
+.zms-card {
+  border: 1px solid var(--material-panedivider, #d9d9d9);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 10px 0;
+}
+
+.zms-source {
+  border: 1px solid var(--material-panedivider, #d9d9d9);
+  border-radius: 6px;
+  padding: 10px;
+  margin: 8px 0;
+}
+
+.zms-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.zms-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0;
+  font-size: 0.92em;
+}
+
+.zms-field > span {
+  opacity: 0.85;
+}
+
+.zms-field input[type="text"],
+.zms-field input[type="password"],
+.zms-field input[type="number"],
+.zms-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  border: 1px solid var(--material-border-05, #c9c9c9);
+  border-radius: 4px;
+  background: var(--material-sidepane, Field);
+  color: inherit;
+  font: inherit;
+}
+
+.zms-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 12px;
+}
+
+.zms-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  display: inline-flex;
+  margin-right: 16px;
+}
+
+.zms-inline input {
+  width: 180px !important;
+}
+
+.zms-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.95em;
+}
+
+.zms-row {
+  margin: 6px 0;
+}
+
+.zms-actions {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+
+.zms-btn {
+  padding: 6px 14px;
+  border-radius: 5px;
+  border: 1px solid var(--material-border-05, #bdbdbd);
+  background: var(--material-button, ButtonFace);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.zms-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.zms-primary-btn {
+  font-weight: 600;
+}
+
+.zms-source-remove {
+  padding: 2px 8px;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.zms-status {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--material-sidepane, #888) 12%, transparent);
+  font-size: 0.92em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.zms-status.zms-error {
+  color: #b91c1c;
+}
+
+.zms-log {
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px;
+  margin: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--material-sidepane, #888) 10%, transparent);
+  font-size: 0.85em;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
