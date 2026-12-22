@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zotero 多源同步",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "以本机 Zotero 文库为准，一主双向、多备单向推送到 WebDAV / S3 兼容存储，不依赖 zotero.org 同步。",
   "author": "bestzyq",
   "icons": {
@@ -11,7 +11,7 @@
   "applications": {
     "zotero": {
       "id": "zotero-multisync@bestzyq.dev",
-      "update_url": "https://example.invalid/zotero-multisync/updates.json",
+      "update_url": "https://cnb.cool/bestzyq/zotero-multisync/-/releases/download/updates/updates.json",
       "strict_min_version": "10.0",
       "strict_max_version": "11.*.*"
     }

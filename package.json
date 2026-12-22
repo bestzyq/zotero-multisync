@@ -1,10 +1,11 @@
 {
   "name": "zotero-multisync",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": true,
   "description": "Zotero plugin for one-primary/multiple-backup sync over WebDAV and S3-compatible storage",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "build:updates": "node scripts/build-updates.mjs"
   }
 }

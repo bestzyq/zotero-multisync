@@ -48,6 +48,8 @@
 
 ## 配置与使用
 
+从 0.3.4 起插件通过固定更新清单检查新版本。0.3.3 及更早版本的 `update_url` 无效，需要先手动安装一次 0.3.4，之后才能自动更新。
+
 1. **主源（双向）**：选择存储类型并填写配置，先点「测试连接」，再「保存配置」
 2. **备源（单向推送）**：点击「添加备源」，同样填写并测试
 3. **同步设置**：可开启自动同步并设置定时间隔，或直接点「立即同步」
@@ -106,6 +108,7 @@
 ```bash
 npm test        # 运行 30 项自动化测试
 npm run build   # 生成 dist/zotero-multisync-<version>.xpi
+npm run build:updates  # 生成更新清单 updates.json（需先 build）
 ```
 
 目录结构：
@@ -127,6 +130,7 @@ addon/
       util.js
 test/                       # Node 内置测试运行器测试套件
 scripts/build.mjs           # XPI 打包脚本
+scripts/build-updates.mjs   # 生成插件更新清单 updates.json
 ```
 
 ## 第三方说明

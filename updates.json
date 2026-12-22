@@ -1,0 +1,19 @@
+{
+  "addons": {
+    "zotero-multisync@bestzyq.dev": {
+      "updates": [
+        {
+          "version": "0.3.4",
+          "update_link": "https://cnb.cool/bestzyq/zotero-multisync/-/releases/download/v0.3.4/zotero-multisync-0.3.4.xpi",
+          "update_hash": "sha256:6b4d609e9c9aecea8a0bf4869cd0eca18b3189b550ab8f0ee25b2d821a8eec77",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "10.0",
+              "strict_max_version": "11.*.*"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
