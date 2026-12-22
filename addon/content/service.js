@@ -54,7 +54,7 @@
   class MultiSyncService {
     constructor() {
       this.pluginID = "zotero-multisync@bestzyq.dev";
-      this.version = "0.2.4";
+      this.version = "0.3.2";
       this.rootURI = "";
       this.config = null;
       this.state = null;
@@ -71,6 +71,7 @@
       this._observerID = null;
       this._menuID = null;
       this._prefPaneID = null;
+      this._boundWindows = new Map();
       this._instanceId = Util.randomUUID();
       this._conflictDefault = null;
       this.cloud360 = null;
@@ -245,6 +246,14 @@
 
       this._registerMenu();
       this._rescheduleAutoTimer();
+      try {
+        if (typeof Zotero.getMainWindows === "function") {
+          for (const win of Zotero.getMainWindows()) {
+            this.onMainWindowLoad(win);
+          }
+        }
+      }
+      catch (e) {}
       this.addLog(`插件已启动，设备 ID ${this.config.deviceId.slice(0, 8)}`);
     }
 
@@ -280,6 +289,12 @@
         }
       }
       catch (e) {}
+      try {
+        this._bindSyncButton(window);
+      }
+      catch (e) {
+        try { Zotero.logError(e); } catch (e2) {}
+      }
     }
 
     onMainWindowUnload(window) {
@@ -288,6 +303,251 @@
         if (link) link.remove();
       }
       catch (e) {}
+      try {
+        this._restoreSyncButton(window);
+      }
+      catch (e) {}
+    }
+
+    _bindSyncButton(window) {
+      if (!window || !window.document) return;
+      try {
+        if (window.closed) return;
+      }
+      catch (e) {
+        return;
+      }
+      if (this._boundWindows.has(window)) return;
+      const doc = window.document;
+      const button = doc.getElementById("zotero-tb-sync");
+      if (!button) return;
+      const tooltip = doc.getElementById("zotero-tb-sync-tooltip");
+      const labelEl = doc.getElementById("zotero-tb-sync-label");
+      const statusEl = doc.getElementById("zotero-tb-sync-status");
+      const lastSyncEl = doc.getElementById("zotero-tb-sync-last-sync");
+      const messagesEl = tooltip ? tooltip.querySelector(".sync-button-tooltip-messages") : null;
+
+      const saveOrig = (name, value) => {
+        const attr = `data-zms-orig-${name}`;
+        if (!button.hasAttribute(attr)) {
+          button.setAttribute(attr, value === null || value === undefined ? "" : String(value));
+        }
+      };
+      saveOrig("oncommand", button.getAttribute("oncommand"));
+      saveOrig("aria-label", button.getAttribute("aria-label"));
+      saveOrig("label-value", labelEl ? labelEl.value : "");
+      saveOrig("tooltip-show", tooltip ? tooltip.getAttribute("onpopupshowing") : "");
+      saveOrig("tooltip-hide", tooltip ? tooltip.getAttribute("onpopuphiding") : "");
+      saveOrig("status-class", statusEl ? statusEl.getAttribute("class") : "");
+      saveOrig("status-hidden", statusEl ? statusEl.hidden : true);
+      saveOrig("last-class", lastSyncEl ? lastSyncEl.getAttribute("class") : "");
+      saveOrig("msg-class", messagesEl ? messagesEl.getAttribute("class") : "");
+
+      button.setAttribute("data-zms-owner", this._instanceId);
+      try {
+        button.oncommand = null;
+      }
+      catch (e) {}
+      button.removeAttribute("oncommand");
+      if (tooltip) {
+        tooltip.removeAttribute("onpopupshowing");
+        tooltip.removeAttribute("onpopuphiding");
+      }
+      // Prevent Zotero.Sync.Runner.registerSyncStatus() from capturing our labels
+      if (statusEl) statusEl.removeAttribute("class");
+      if (lastSyncEl) lastSyncEl.removeAttribute("class");
+      if (messagesEl) messagesEl.removeAttribute("class");
+
+      const instanceId = this._instanceId;
+      // Capture on the document so our handler runs before any compiled
+      // XUL oncommand handler still attached to the button.
+      const onDocumentCommand = (event) => {
+        try {
+          const target = event.target;
+          const hit = target === button
+            || (target && typeof target.closest === "function"
+                && target.closest("#zotero-tb-sync") === button);
+          if (!hit) return;
+          if (button.getAttribute("data-zms-owner") !== instanceId) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          this.syncNow({ manual: true }).catch(e => this._alertError(e));
+        }
+        catch (e) {
+          try {
+            Zotero.debug("[Zotero MultiSync] toolbar command failed: " + (e.message || e));
+          }
+          catch (e2) {}
+        }
+      };
+      const onDocumentTooltipShowing = (event) => {
+        try {
+          const target = event.target;
+          if (!target || target.id !== "zotero-tb-sync-tooltip") return;
+          if (button.getAttribute("data-zms-owner") !== instanceId) return;
+          event.stopImmediatePropagation();
+          this._updateSyncButton(window);
+        }
+        catch (e) {}
+      };
+      doc.addEventListener("command", onDocumentCommand, true);
+      doc.addEventListener("popupshowing", onDocumentTooltipShowing, true);
+
+      this._boundWindows.set(window, {
+        doc,
+        button,
+        tooltip,
+        labelEl,
+        statusEl,
+        lastSyncEl,
+        messagesEl,
+        onDocumentCommand,
+        onDocumentTooltipShowing
+      });
+      this._updateSyncButton(window);
+    }
+
+    _restoreSyncButton(window) {
+      const rec = this._boundWindows.get(window);
+      if (!rec) return;
+      this._boundWindows.delete(window);
+      const {
+        doc,
+        button,
+        tooltip,
+        labelEl,
+        statusEl,
+        lastSyncEl,
+        messagesEl,
+        onDocumentCommand,
+        onDocumentTooltipShowing
+      } = rec;
+      if (!button) return;
+      // Always remove this instance's listeners, even if a newer instance has already
+      // taken over the same button. Otherwise a dead sandbox listener can remain and
+      // produce "can't access dead object" on click.
+      try {
+        if (doc) {
+          doc.removeEventListener("command", onDocumentCommand, true);
+          doc.removeEventListener("popupshowing", onDocumentTooltipShowing, true);
+        }
+      }
+      catch (e) {}
+      let owner = null;
+      try {
+        owner = button.getAttribute("data-zms-owner");
+      }
+      catch (e) {
+        return;
+      }
+      if (owner !== this._instanceId) {
+        return;
+      }
+      try {
+        button.removeAttribute("status");
+        button.removeAttribute("data-zms-owner");
+        const origCommand = button.getAttribute("data-zms-orig-oncommand");
+        if (origCommand) button.setAttribute("oncommand", origCommand);
+        if (tooltip) {
+          const show = button.getAttribute("data-zms-orig-tooltip-show");
+          const hide = button.getAttribute("data-zms-orig-tooltip-hide");
+          if (show) tooltip.setAttribute("onpopupshowing", show);
+          if (hide) tooltip.setAttribute("onpopuphiding", hide);
+        }
+        if (labelEl) labelEl.value = button.getAttribute("data-zms-orig-label-value") || "";
+        const aria = button.getAttribute("data-zms-orig-aria-label");
+        if (aria !== null) button.setAttribute("aria-label", aria);
+        if (statusEl) {
+          statusEl.setAttribute("class", button.getAttribute("data-zms-orig-status-class") || "");
+          statusEl.hidden = button.getAttribute("data-zms-orig-status-hidden") !== "false";
+          statusEl.value = "";
+        }
+        if (lastSyncEl) {
+          lastSyncEl.setAttribute("class", button.getAttribute("data-zms-orig-last-class") || "");
+          lastSyncEl.value = "";
+        }
+        if (messagesEl) {
+          messagesEl.setAttribute("class", button.getAttribute("data-zms-orig-msg-class") || "");
+          messagesEl.textContent = "";
+        }
+        for (const attr of [
+          "data-zms-orig-oncommand",
+          "data-zms-orig-aria-label",
+          "data-zms-orig-label-value",
+          "data-zms-orig-tooltip-show",
+          "data-zms-orig-tooltip-hide",
+          "data-zms-orig-status-class",
+          "data-zms-orig-status-hidden",
+          "data-zms-orig-last-class",
+          "data-zms-orig-msg-class"
+        ]) {
+          button.removeAttribute(attr);
+        }
+      }
+      catch (e) {}
+    }
+
+    _updateSyncButton(window) {
+      try {
+        if (window.closed) return;
+      }
+      catch (e) {
+        return;
+      }
+      const rec = this._boundWindows.get(window);
+      if (!rec) return;
+      const { button, labelEl, statusEl, lastSyncEl, messagesEl } = rec;
+      if (!button || button.getAttribute("data-zms-owner") !== this._instanceId) return;
+      const labelText = "多源同步";
+      if (labelEl) labelEl.value = labelText;
+      button.setAttribute("aria-label", labelText);
+      const syncing = !!this._syncPromise;
+      if (syncing) {
+        button.setAttribute("status", "animate");
+      }
+      else {
+        button.removeAttribute("status");
+      }
+      let statusText = "";
+      let showStatus = false;
+      if (syncing) {
+        statusText = "正在同步多源存储…" + (this.currentPhase ? "（" + this.currentPhase + "）" : "");
+        showStatus = true;
+      }
+      else if (this.lastError) {
+        statusText = "上次同步失败：" + (this.lastError.message || this.lastError);
+        showStatus = true;
+      }
+      if (statusEl) {
+        statusEl.value = statusText;
+        statusEl.hidden = !showStatus;
+      }
+      if (lastSyncEl) {
+        lastSyncEl.value = this.lastSync
+          ? `上次同步（${this.lastSync}）：${this.lastSummary || ""}`
+          : "尚未同步";
+      }
+      if (messagesEl) {
+        messagesEl.textContent = "";
+      }
+    }
+
+    _updateSyncButtons() {
+      let windows = [];
+      try {
+        if (typeof Zotero.getMainWindows === "function") {
+          windows = Zotero.getMainWindows() || [];
+        }
+      }
+      catch (e) {
+        windows = [];
+      }
+      for (const window of windows) {
+        try {
+          this._updateSyncButton(window);
+        }
+        catch (e) {}
+      }
     }
 
     async shutdown() {
@@ -327,6 +587,20 @@
         }
         catch (e) {}
         this._prefPaneID = null;
+      }
+      const restoreWindows = new Set();
+      try {
+        if (typeof Zotero.getMainWindows === "function") {
+          for (const window of Zotero.getMainWindows() || []) restoreWindows.add(window);
+        }
+      }
+      catch (e) {}
+      for (const window of this._boundWindows.keys()) restoreWindows.add(window);
+      for (const window of restoreWindows) {
+        try {
+          this._restoreSyncButton(window);
+        }
+        catch (e) {}
       }
       // Only clear the global if it still points to this instance. During an in-place
       // plugin upgrade the old scope's shutdown() can run after the new scope has already
@@ -829,6 +1103,7 @@
         "backup-write-manifest": "提交备源清单"
       };
       this.currentPhase = labels[event.phase] || event.phase || "";
+      this._updateSyncButtons();
     }
 
     async _resolveConflict(info) {
@@ -909,6 +1184,7 @@
       if (!this.config.primary) {
         const err = new Util.ZmsError("尚未配置主源", "ERR_NO_PRIMARY");
         this.lastError = err;
+        this._updateSyncButtons();
         throw err;
       }
 
@@ -968,6 +1244,7 @@
           this.currentPhase = "";
           await this.saveState();
           this.addLog(this.lastSummary);
+          this._updateSyncButtons();
 
           if (options.manual) {
             this._notifyUser("多源同步完成", this.lastSummary);
@@ -982,11 +1259,13 @@
             await this.saveState();
           }
           catch (e2) {}
+          this._updateSyncButtons();
           throw e;
         }
       })();
 
       this._syncPromise = run;
+      this._updateSyncButtons();
       try {
         return await run;
       }
@@ -995,6 +1274,7 @@
           this._syncPromise = null;
         }
         this._conflictDefault = null;
+        this._updateSyncButtons();
       }
     }
 
