@@ -101,6 +101,10 @@
   startup-error.log    # 插件启动异常时生成
 ```
 
+### 本地 HTTP API
+
+本插件在 Zotero 进程内直接调用数据 API，不使用 `http://localhost:23119/api/`，因此无需开启 Zotero「高级 → 杂项」中的「允许此计算机上的其他应用程序与 Zotero 通讯」。该选项只影响外部程序访问本地 API。
+
 ## 开发
 
 环境：Node.js 24+，Linux（构建需要 `zip` 命令）
