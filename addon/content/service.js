@@ -54,7 +54,7 @@
   class MultiSyncService {
     constructor() {
       this.pluginID = "zotero-multisync@bestzyq.dev";
-      this.version = "0.3.4";
+      this.version = "0.3.5";
       this.rootURI = "";
       this.config = null;
       this.state = null;

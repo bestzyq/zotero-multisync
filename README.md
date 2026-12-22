@@ -136,3 +136,7 @@ scripts/build-updates.mjs   # 生成插件更新清单 updates.json
 ## 第三方说明
 
 - 360AI云盘 OAuth / OpenAPI 调用逻辑参考了 [Qihoo360/zotero-yunpan-sync](https://github.com/Qihoo360/zotero-yunpan-sync)（MIT License，Copyright (c) 2026 360aiyunpan），相关声明保留在 `addon/content/lib/cloud360.js` 头部。
+
+## 许可证
+
+[MIT License](LICENSE)，Copyright (c) 2026 bestzyq。
