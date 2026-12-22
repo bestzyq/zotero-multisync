@@ -1,6 +1,7 @@
-<vbox id="zms-prefs" flex="1">
+<vbox id="zms-prefs" flex="1"
+      onload="Zotero.ZoteroMultiSync &amp;&amp; Zotero.ZoteroMultiSync.onPrefsLoad(window)"
+      onunload="Zotero.ZoteroMultiSync &amp;&amp; Zotero.ZoteroMultiSync.onPrefsUnload(window)">
   <html:div id="zms-root" class="zms-root">
-    <html:h2>多源同步</html:h2>
     <html:p class="zms-hint">
       以本机 Zotero 个人文库为源头：主源双向合并，备源单向推送。仅同步个人文库，不依赖 zotero.org 同步。
     </html:p>
@@ -38,6 +39,7 @@
       </html:div>
       <html:p class="zms-hint">
         凭据保存在本机 Zotero 数据目录下的 zotero-multisync/config.json 中，请注意本机账户安全。
+        「第 N 版」表示主源清单被写入的次数，与文库条目数无关。
       </html:p>
     </html:section>
 

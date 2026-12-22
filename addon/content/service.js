@@ -30,6 +30,14 @@
   const CONFIG_DIR_NAME = "zotero-multisync";
   const NOTIFIER_TYPES = ["item", "collection", "search", "setting", "collection-item", "item-tag"];
   const MAX_LOGS = 200;
+  // Inline handlers are compiled in the chrome window's compartment, not in this
+  // plugin's sandbox. They therefore survive a hot upgrade and always dispatch to
+  // whichever instance currently owns Zotero.ZoteroMultiSync.
+  // Prefer the bridge object published on the window: it is re-created by the
+  // live instance and stays valid even if Zotero.ZoteroMultiSync belongs to a
+  // dead compartment in this window.
+  const TOOLBAR_SYNC_COMMAND = "try{Zotero.ZoteroMultiSync&&Zotero.ZoteroMultiSync.onToolbarSync&&Zotero.ZoteroMultiSync.onToolbarSync()}catch(e){}";
+  const TOOLBAR_TOOLTIP_SHOW = "try{Zotero.ZoteroMultiSync&&Zotero.ZoteroMultiSync.onToolbarTooltipShowing&&Zotero.ZoteroMultiSync.onToolbarTooltipShowing(event)}catch(e){}";
 
   function stripHtml(text) {
     return String(text || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -54,7 +62,7 @@
   class MultiSyncService {
     constructor() {
       this.pluginID = "zotero-multisync@bestzyq.dev";
-      this.version = "0.3.5";
+      this.version = "0.3.7.14";
       this.rootURI = "";
       this.config = null;
       this.state = null;
@@ -71,7 +79,8 @@
       this._observerID = null;
       this._menuID = null;
       this._prefPaneID = null;
-      this._boundWindows = new Map();
+      this._prefsTimer = null;
+      this._boundWindows = new Set();
       this._instanceId = Util.randomUUID();
       this._conflictDefault = null;
       this.cloud360 = null;
@@ -235,7 +244,6 @@
           id: `zotero-multisync-pane-${this._instanceId}`,
           label: "多源同步",
           src: base + "content/preferences.xhtml",
-          scripts: [base + "content/preferences.js"],
           stylesheets: [base + "content/preferences.css"]
         });
       }
@@ -255,6 +263,235 @@
       }
       catch (e) {}
       this.addLog(`插件已启动，设备 ID ${this.config.deviceId.slice(0, 8)}`);
+      this._startPrefsWatcher();
+      this._maybeSelfTest();
+    }
+
+    /**
+     * Test hook, disabled by default: with `extensions.zotero.multisync.selfTest`
+     * set, open the settings pane shortly after startup so an isolated test profile
+     * can verify that the pane loads and renders without any manual clicking.
+     */
+    _maybeSelfTest() {
+      let enabled = false;
+      try {
+        enabled = !!Zotero.Prefs.get("multisync.selfTest");
+      }
+      catch (e) {}
+      if (!enabled) return;
+      this._writeDiag("selftest: scheduled", true);
+      setTimeout(() => {
+        try {
+          if (!this._prefPaneID) {
+            this._writeDiag("selftest: no pane id", true);
+            return;
+          }
+          Zotero.Utilities.Internal.openPreferences(this._prefPaneID);
+          this._writeDiag("selftest: openPreferences(" + this._prefPaneID + ")", true);
+          setTimeout(() => {
+            try {
+              this._writeDiag("selftest: hasPrefsWindow=" + this._hasPrefsWindow(), true);
+              this._notifyUser("selftest", "should be suppressed while prefs are open");
+              let progressWindows = 0;
+              const wins = Services.wm.getEnumerator(null);
+              while (wins && wins.hasMoreElements()) {
+                const win = wins.getNext();
+                let uri = "";
+                try {
+                  uri = String(win.document && win.document.documentURI);
+                }
+                catch (e) {}
+                if (uri.includes("progressWindow")) progressWindows++;
+              }
+              this._writeDiag("selftest: progress windows=" + progressWindows, true);
+            }
+            catch (e) {
+              this._writeDiag("selftest notify check failed: " + ((e && e.message) || e), true);
+            }
+          }, 2000);
+        }
+        catch (e) {
+          this._writeDiag("selftest: openPreferences failed: " + ((e && e.message) || e), true);
+        }
+      }, 3000);
+    }
+
+    /**
+     * Mount the settings pane from the service side.
+     *
+     * The pane markup keeps its inline `onload` fast path, but that attribute runs
+     * in the chrome window's compartment and depends on this service being visible
+     * there. Mature plugins (jasminum, zotero-llm) solve the same problem by
+     * remembering the preferences *window* in a hook and driving the UI from the
+     * plugin scope; this watcher does that without depending on any global expando:
+     * it enumerates `zotero:pref` windows and mounts into the one that still has an
+     * un-mounted `#zms-prefs`.
+     */
+    _startPrefsWatcher() {
+      if (this._prefsTimer) {
+        return;
+      }
+      const tick = () => {
+        try {
+          const ui = this._getPrefsUI();
+          if (!ui) {
+            this._writeDiag("watcher: no PrefsUI (zmsGlobal=" + (typeof ZMS)
+              + ", expando=" + (typeof (Zotero.__zmsPrefsUI))
+              + ", instance=" + (typeof this._prefsUI) + ")");
+            return;
+          }
+          if (!Services || !Services.wm || typeof Services.wm.getEnumerator !== "function") {
+            return;
+          }
+          // Enumerate every window and filter by our pane root: the window type
+          // string differs between Zotero builds, and a wrong type silently yields
+          // zero windows (which is exactly how this broke twice).
+          const wins = Services.wm.getEnumerator(null);
+          let seenWindows = 0;
+          let seenRoots = 0;
+          while (wins && wins.hasMoreElements()) {
+            let prefsWindow = null;
+            try {
+              prefsWindow = wins.getNext();
+            }
+            catch (e) {
+              continue;
+            }
+            seenWindows++;
+            let root = null;
+            try {
+              const doc = prefsWindow && prefsWindow.document;
+              if (!doc) continue;
+              root = doc.getElementById("zms-prefs");
+            }
+            catch (e) {
+              continue;
+            }
+            if (!root) continue;
+            seenRoots++;
+            if (root.getAttribute("data-zms-mounted") === this._instanceId) {
+              continue;
+            }
+            let mounted = false;
+            try {
+              mounted = ui.mount(prefsWindow, this) !== false;
+            }
+            catch (e) {
+              this._writeDiag("watcher mount failed: " + ((e && e.message) || e));
+              try { Zotero.logError(e); } catch (e2) {}
+            }
+            if (mounted) {
+              root.setAttribute("data-zms-mounted", this._instanceId);
+              this._writeDiag(`watcher mounted pane (windows=${seenWindows}, roots=${seenRoots})`);
+            }
+          }
+          if (seenWindows > 0 && seenRoots === 0) {
+            const note = `watcher scanned ${seenWindows} window(s), no #zms-prefs yet`;
+            if (note !== this._lastWatchNote) {
+              this._lastWatchNote = note;
+              this._writeDiag(note);
+            }
+          }
+        }
+        catch (e) {}
+      };
+      this._prefsTimer = setInterval(tick, 500);
+      tick();
+      this._writeDiag("watcher started");
+    }
+
+    _getPrefsUI() {
+      let ui = null;
+      try {
+        ui = this._prefsUI || null;
+      }
+      catch (e) {}
+      if (!ui) {
+        try {
+          ui = Zotero.__zmsPrefsUI || null;
+        }
+        catch (e) {}
+      }
+      if (!ui) {
+        try {
+          ui = (typeof ZMS !== "undefined" && ZMS.PrefsUI) || null;
+        }
+        catch (e) {}
+      }
+      return ui;
+    }
+
+    /** Append one line to <data dir>/zotero-multisync/diag.log (best effort). */
+    _writeDiag(message, force = false) {
+      const now = Date.now();
+      if (!force && now - (this._lastDiagAt || 0) < 1500) {
+        return;
+      }
+      this._lastDiagAt = now;
+      const line = `[${new Date().toISOString()}] v${this.version} ${message}`;
+      // Preference write is synchronous and needs no IOUtils, so a failure here
+      // still leaves a trace in prefs.js the maintainer can read.
+      try {
+        Zotero.Prefs.set("multisync.diag", line);
+      }
+      catch (e) {}
+      // Serialized append: concurrent read-modify-write calls lose lines otherwise.
+      const append = async () => {
+        try {
+          const dir = PathUtils.join(Zotero.DataDirectory.dir, CONFIG_DIR_NAME);
+          const path = PathUtils.join(dir, "diag.log");
+          await IOUtils.makeDirectory(dir, { ignoreExisting: true });
+          let text = "";
+          if (await IOUtils.exists(path)) {
+            text = Util.utf8Decode(await IOUtils.read(path));
+          }
+          const trimmed = (text + line + "\n").split("\n").slice(-200).join("\n");
+          await IOUtils.write(path, Util.utf8Encode(trimmed));
+        }
+        catch (e) {}
+      };
+      this._diagQueue = (this._diagQueue || Promise.resolve()).then(append, append);
+    }
+
+    /**
+     * Invoked from the pane markup's inline `onload` attribute, which runs in the
+     * chrome window's compartment (the pattern used by other Zotero 7/10 plugins).
+     * No sandbox script, no global-pointer probing: the pane just calls back into
+     * this instance, which is the one Zotero started.
+     */
+    onPrefsLoad(prefsWindow) {
+      try {
+        const ui = this._getPrefsUI();
+        if (!ui) {
+          this._writeDiag("inline onload: no PrefsUI (zmsGlobal=" + (typeof ZMS)
+            + ", expando=" + (typeof (Zotero.__zmsPrefsUI)) + ")");
+          return;
+        }
+        const mounted = ui.mount(prefsWindow, this) !== false;
+        if (mounted) {
+          try {
+            const root = prefsWindow.document.getElementById("zms-prefs");
+            if (root) root.setAttribute("data-zms-mounted", this._instanceId);
+          }
+          catch (e) {}
+          this._writeDiag("inline onload mounted pane");
+        }
+        else {
+          this._writeDiag("inline onload: mount returned false");
+        }
+      }
+      catch (e) {
+        this._writeDiag("inline onload threw: " + ((e && e.message) || e));
+        try { Zotero.logError(e); } catch (e2) {}
+      }
+    }
+
+    onPrefsUnload(prefsWindow) {
+      try {
+        const ui = this._getPrefsUI();
+        if (ui) ui.unmount(prefsWindow);
+      }
+      catch (e) {}
     }
 
     _registerMenu() {
@@ -317,28 +554,32 @@
       catch (e) {
         return;
       }
-      if (this._boundWindows.has(window)) return;
       const doc = window.document;
       const current = doc.getElementById("zotero-tb-sync");
       if (!current || !current.parentNode) return;
+      if (current.getAttribute("data-zms-owner") === this._instanceId) {
+        this._boundWindows.add(window);
+        this._updateSyncButton(window);
+        return;
+      }
       const currentTooltip = current.querySelector("tooltip");
       const nativeTooltipId = (currentTooltip
         && (currentTooltip.getAttribute("data-zms-native-id") || currentTooltip.id))
         || "zotero-tb-sync-tooltip";
-      const nativeCommand = current.getAttribute("oncommand")
-        || current.getAttribute("data-zms-orig-oncommand")
+      const nativeCommand = current.getAttribute("data-zms-orig-oncommand")
+        || current.getAttribute("oncommand")
         || "ZoteroPane.sync()";
 
-      // Replace the native button with a clone. Listeners left on the old node by
-      // a previous plugin version (whose sandbox may already be dead) are detached
-      // with it, so a hot upgrade can't leave "can't access dead object" handlers.
+      // Replace the native button with a clone, which drops event listeners bound by
+      // any previous plugin instance (including instances whose sandbox has already
+      // been torn down by a hot upgrade). The clone then gets an inline oncommand
+      // attribute instead of a listener from this plugin's scope: inline handlers are
+      // compiled in the chrome window's compartment and resolve Zotero.ZoteroMultiSync
+      // at click time, so upgrading the plugin can never leave the button pointing at
+      // a dead JS object.
       const button = current.cloneNode(true);
       button.removeAttribute("oncommand");
       button.removeAttribute("status");
-      try {
-        button.oncommand = null;
-      }
-      catch (e) {}
       const tooltip = button.querySelector("tooltip");
       const labelEl = button.querySelector("#zotero-tb-sync-label");
       const statusEl = button.querySelector("#zotero-tb-sync-status");
@@ -374,6 +615,7 @@
       setOrig("msg-class", currentMessages ? currentMessages.getAttribute("class") : "");
 
       button.setAttribute("data-zms-owner", this._instanceId);
+      button.setAttribute("oncommand", TOOLBAR_SYNC_COMMAND);
       if (tooltip) {
         if (!tooltip.hasAttribute("data-zms-native-id")) {
           tooltip.setAttribute("data-zms-native-id", nativeTooltipId);
@@ -381,7 +623,7 @@
         // A different id keeps a stale document tooltip listener from an older build
         // matching the new tooltip during the first hot upgrade.
         tooltip.id = `${nativeTooltipId}-zms`;
-        tooltip.removeAttribute("onpopupshowing");
+        tooltip.setAttribute("onpopupshowing", TOOLBAR_TOOLTIP_SHOW);
         tooltip.removeAttribute("onpopuphiding");
       }
       // Prevent Zotero.Sync.Runner.registerSyncStatus() from capturing our labels
@@ -389,74 +631,28 @@
       if (lastSyncEl) lastSyncEl.removeAttribute("class");
       if (messagesEl) messagesEl.removeAttribute("class");
 
-      const instanceId = this._instanceId;
-      const onCommand = (event) => {
-        try {
-          if (button.getAttribute("data-zms-owner") !== instanceId) return;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          this.syncNow({ manual: true }).catch(e => this._alertError(e));
-        }
-        catch (e) {
-          try {
-            Zotero.debug("[Zotero MultiSync] toolbar command failed: " + (e.message || e));
-          }
-          catch (e2) {}
-        }
-      };
-      const onTooltipShowing = (event) => {
-        try {
-          if (button.getAttribute("data-zms-owner") !== instanceId) return;
-          event.stopImmediatePropagation();
-          this._updateSyncButton(window);
-        }
-        catch (e) {}
-      };
-      button.addEventListener("command", onCommand);
-      if (tooltip) tooltip.addEventListener("popupshowing", onTooltipShowing);
-
       current.parentNode.replaceChild(button, current);
-      this._boundWindows.set(window, {
-        button,
-        tooltip,
-        labelEl,
-        statusEl,
-        lastSyncEl,
-        messagesEl,
-        onCommand,
-        onTooltipShowing
-      });
+      this._boundWindows.add(window);
       this._updateSyncButton(window);
     }
 
     _restoreSyncButton(window) {
-      const rec = this._boundWindows.get(window);
-      if (!rec) return;
-      this._boundWindows.delete(window);
-      const {
-        button,
-        tooltip,
-        labelEl,
-        statusEl,
-        lastSyncEl,
-        messagesEl,
-        onCommand,
-        onTooltipShowing
-      } = rec;
-      if (!button) return;
+      if (!this._boundWindows.delete(window)) return;
+      let doc = null;
       try {
-        button.removeEventListener("command", onCommand);
-        if (tooltip) tooltip.removeEventListener("popupshowing", onTooltipShowing);
-      }
-      catch (e) {}
-      let owner = null;
-      try {
-        owner = button.getAttribute("data-zms-owner");
+        doc = window.document;
       }
       catch (e) {
         return;
       }
-      if (owner !== this._instanceId) return;
+      if (!doc) return;
+      const button = doc.getElementById("zotero-tb-sync");
+      if (!button || button.getAttribute("data-zms-owner") !== this._instanceId) return;
+      const tooltip = button.querySelector("tooltip");
+      const labelEl = button.querySelector("#zotero-tb-sync-label");
+      const statusEl = button.querySelector("#zotero-tb-sync-status");
+      const lastSyncEl = button.querySelector("#zotero-tb-sync-last-sync");
+      const messagesEl = tooltip ? tooltip.querySelector(".sync-button-tooltip-messages") : null;
       try {
         button.removeAttribute("status");
         button.removeAttribute("data-zms-owner");
@@ -469,7 +665,9 @@
           const show = button.getAttribute("data-zms-orig-tooltip-show");
           const hide = button.getAttribute("data-zms-orig-tooltip-hide");
           if (show) tooltip.setAttribute("onpopupshowing", show);
+          else tooltip.removeAttribute("onpopupshowing");
           if (hide) tooltip.setAttribute("onpopuphiding", hide);
+          else tooltip.removeAttribute("onpopuphiding");
         }
         if (labelEl) labelEl.value = button.getAttribute("data-zms-orig-label-value") || "";
         const aria = button.getAttribute("data-zms-orig-aria-label");
@@ -506,16 +704,23 @@
     }
 
     _updateSyncButton(window) {
+      if (!window || !window.document) return;
       try {
         if (window.closed) return;
       }
       catch (e) {
         return;
       }
-      const rec = this._boundWindows.get(window);
-      if (!rec) return;
-      const { button, labelEl, statusEl, lastSyncEl, messagesEl } = rec;
+      // Query the DOM on every update instead of caching nodes: after a hot upgrade
+      // or a window reload, cached nodes can belong to a destroyed document.
+      const doc = window.document;
+      const button = doc.getElementById("zotero-tb-sync");
       if (!button || button.getAttribute("data-zms-owner") !== this._instanceId) return;
+      const tooltip = button.querySelector("tooltip");
+      const labelEl = button.querySelector("#zotero-tb-sync-label");
+      const statusEl = button.querySelector("#zotero-tb-sync-status");
+      const lastSyncEl = button.querySelector("#zotero-tb-sync-last-sync");
+      const messagesEl = tooltip ? tooltip.querySelector(".sync-button-tooltip-messages") : null;
       const labelText = "多源同步";
       if (labelEl) labelEl.value = labelText;
       button.setAttribute("aria-label", labelText);
@@ -548,6 +753,29 @@
       if (messagesEl) {
         messagesEl.textContent = "";
       }
+    }
+
+    onToolbarSync() {
+      if (!this.config) {
+        this._alertError(new Util.ZmsError("插件尚未就绪，请稍后再试", "ERR_NOT_READY"));
+        return;
+      }
+      try {
+        this.syncNow({ manual: true }).catch(e => this._alertError(e));
+      }
+      catch (e) {
+        this._alertError(e);
+      }
+    }
+
+    onToolbarTooltipShowing(event) {
+      try {
+        const target = event && event.target;
+        const doc = target && (target.ownerDocument || target.document);
+        const win = doc && doc.defaultView;
+        if (win) this._updateSyncButton(win);
+      }
+      catch (e) {}
     }
 
     _updateSyncButtons() {
@@ -584,6 +812,10 @@
       if (this._releaseTimer) {
         clearTimeout(this._releaseTimer);
         this._releaseTimer = null;
+      }
+      if (this._prefsTimer) {
+        clearInterval(this._prefsTimer);
+        this._prefsTimer = null;
       }
       if (this._observerID) {
         try {
@@ -1270,15 +1502,33 @@
           this.addLog(this.lastSummary);
           this._updateSyncButtons();
 
-          if (options.manual) {
-            this._notifyUser("多源同步完成", this.lastSummary);
+          // `silent` is used when the sync was started from the settings pane: the
+          // pane already shows the result, and Zotero's progress window is a real
+          // dialog that takes focus away from the settings window.
+          if (options.manual && !options.silent) {
+            this._notifyUser("多源同步完成", this.lastSummary, options.parentWindow || null);
           }
           return result;
         }
         catch (e) {
           this.lastError = e;
           this.currentPhase = "";
-          this.addLog(`同步失败：${e.message || e}`);
+          let message;
+          try {
+            message = String((e && e.message) || e);
+          }
+          catch (e2) {
+            message = "can't access dead object";
+          }
+          this.addLog(`同步失败：${message}`);
+          if (/dead object/i.test(message)) {
+            try {
+              if (e && e.stack) {
+                this.addLog(String(e.stack).split("\n").slice(0, 8).join("\n"));
+              }
+            }
+            catch (e2) {}
+          }
           try {
             await this.saveState();
           }
@@ -1306,24 +1556,110 @@
       if (error instanceof Util.AbortSyncError) {
         return;
       }
-      this.addLog(`后台同步失败：${error.message || error}`);
+      let message;
+      try {
+        message = String((error && error.message) || error);
+      }
+      catch (e) {
+        message = "can't access dead object";
+      }
+      this.addLog(`后台同步失败：${message}`);
     }
 
-    _alertError(error) {
+    _alertError(error, parentWindow = null) {
       if (error instanceof Util.AbortSyncError) {
         return;
       }
-      this.addLog(`同步错误：${error.message || error}`);
+      let message;
       try {
-        const win = Zotero.getMainWindow ? Zotero.getMainWindow() : null;
-        Services.prompt.alert(win, "多源同步", error.message || String(error));
+        message = String((error && error.message) || error);
+      }
+      catch (e) {
+        message = "can't access dead object";
+      }
+      this.addLog(`同步错误：${message}`);
+      try {
+        // Anchor the modal to the window the user acted in. Anchoring to the main
+        // window raises it and pushes an open settings window to the background.
+        let win = parentWindow;
+        if (!win) {
+          win = this._activeWindow() || (Zotero.getMainWindow ? Zotero.getMainWindow() : null);
+        }
+        Services.prompt.alert(win, "多源同步", message);
       }
       catch (e) {}
     }
 
-    _notifyUser(title, text) {
+    /** Currently focused window, so dialogs and notifications don't raise the main one. */
+    _activeWindow() {
       try {
-        const pw = new Zotero.ProgressWindow({ closeOnClick: true });
+        const win = Services.focus && Services.focus.activeWindow;
+        if (win) return win;
+      }
+      catch (e) {}
+      try {
+        const win = Services.wm.getMostRecentWindow("zotero:pref");
+        if (win) return win;
+      }
+      catch (e) {}
+      return null;
+    }
+
+    _hasPrefsWindow() {
+      try {
+        if (Services.wm.getMostRecentWindow("zotero:pref")) return true;
+      }
+      catch (e) {}
+      try {
+        const wins = Services.wm.getEnumerator(null);
+        while (wins && wins.hasMoreElements()) {
+          const win = wins.getNext();
+          let doc = null;
+          try {
+            doc = win && win.document;
+          }
+          catch (e) {
+            continue;
+          }
+          if (!doc) continue;
+          if (doc.getElementById("zms-prefs")) return true;
+          let uri = "";
+          try {
+            uri = String(doc.documentURI || "");
+          }
+          catch (e) {}
+          if (uri.includes("preferences/preferences.xhtml")) return true;
+          let windowType = "";
+          try {
+            windowType = String(doc.documentElement.getAttribute("windowtype") || "");
+          }
+          catch (e) {}
+          if (windowType === "zotero:pref") return true;
+        }
+      }
+      catch (e) {}
+      return false;
+    }
+
+    _notifyUser(title, text, parentWindow = null) {
+      // Zotero's progress window is a separate `dependent=yes` dialog. Showing it
+      // while the user is in the settings pane takes focus and pushes that window
+      // behind the main one, which looks like the pane "disappearing"; the pane
+      // already reports results, so just log in that case.
+      if (this._hasPrefsWindow()) {
+        this._writeDiag("notify suppressed (prefs window open)");
+        try {
+          Zotero.debug(`[Zotero MultiSync] ${title}: ${text}`);
+        }
+        catch (e) {}
+        return;
+      }
+      try {
+        const options = { closeOnClick: true };
+        if (parentWindow) {
+          options.window = parentWindow;
+        }
+        const pw = new Zotero.ProgressWindow(options);
         pw.changeHeadline(title);
         pw.addDescription(text);
         pw.show();

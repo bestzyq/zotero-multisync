@@ -110,7 +110,10 @@ test("service startup loads config, registers pane/menu/observer and preserves d
     assert.ok(registeredPane);
     assert.equal(registeredPane.pluginID, "zotero-multisync@test");
     assert.equal(registeredPane.src, "file:///tmp/plugin/content/preferences.xhtml");
-    assert.deepEqual(registeredPane.scripts, ["file:///tmp/plugin/content/preferences.js"]);
+    // The pane carries no sandbox script: its root element calls
+    // Zotero.ZoteroMultiSync.onPrefsLoad(window) from an inline attribute, which
+    // runs in the chrome window's compartment (same pattern as other plugins).
+    assert.equal(registeredPane.scripts, undefined);
     assert.ok(registeredMenu);
     assert.equal(registeredMenu.target, "main/menubar/tools");
     assert.equal(registeredMenu.menus[0].l10nID, "zotero-multisync-menu-sync");

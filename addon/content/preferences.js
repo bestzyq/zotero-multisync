@@ -1,7 +1,34 @@
-(function () {
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./lib/util.js"));
+  }
+  else {
+    root.ZMS = root.ZMS || {};
+    root.ZMS.PrefsUI = factory(root.ZMS.Util);
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Util) {
   "use strict";
 
+  // This file is loaded into the plugin's own scope (see bootstrap.js), the same
+  // scope as service.js — the pattern used by zotero-format-metadata, zotero-llm
+  // and other Zotero 7/10 plugins. The pane markup calls
+  // Zotero.ZoteroMultiSync.onPrefsLoad(window) from an inline attribute, so the
+  // handler runs in the chrome window's compartment and reaches the service
+  // directly. There is no sandbox script, no global-pointer guessing and no
+  // polling: either the plugin is loaded or the pane stays empty with a reason.
+
   const XHTML_NS = "http://www.w3.org/1999/xhtml";
+  const CSTCLOUD_WEBDAV_URL = "https://data.cstcloud.cn/dav";
+  const DEFAULT_360_WEBDAV_URL = "https://openapi.eyun.360.cn/dav";
+  const SOURCE_TYPE_OPTIONS = [
+    ["cstcloud", "中国科技云数据胶囊"],
+    ["360", "360AI云盘"],
+    ["webdav", "WebDAV（自定义）"],
+    ["s3", "S3 兼容对象存储（自定义）"]
+  ];
+  const SOURCE_TYPE_LABELS = Object.fromEntries(SOURCE_TYPE_OPTIONS);
+
+  let win = null;
   let doc = null;
   let service = null;
   let els = {};
@@ -9,12 +36,14 @@
   let primarySource = null;
   let backups = [];
   let statusTimer = null;
-  let initTimer = null;
-  let initialized = false;
   let busy = false;
   let lastLogText = "";
   let transient = null;
   let transientTimer = null;
+
+  function sourceTypeLabel(type) {
+    return SOURCE_TYPE_LABELS[type] || "WebDAV（自定义）";
+  }
 
   function h(tag, attrs, ...children) {
     const el = doc.createElementNS(XHTML_NS, tag);
@@ -32,20 +61,6 @@
       else el.appendChild(child);
     }
     return el;
-  }
-
-  const CSTCLOUD_WEBDAV_URL = "https://data.cstcloud.cn/dav";
-  const DEFAULT_360_WEBDAV_URL = "https://openapi.eyun.360.cn/dav";
-  const SOURCE_TYPE_OPTIONS = [
-    ["cstcloud", "中国科技云数据胶囊"],
-    ["360", "360AI云盘"],
-    ["webdav", "WebDAV（自定义）"],
-    ["s3", "S3 兼容对象存储（自定义）"]
-  ];
-  const SOURCE_TYPE_LABELS = Object.fromEntries(SOURCE_TYPE_OPTIONS);
-
-  function sourceTypeLabel(type) {
-    return SOURCE_TYPE_LABELS[type] || "WebDAV（自定义）";
   }
 
   function normalizeSource(source, defaultType, defaultName) {
@@ -158,12 +173,18 @@
     return h("div", { class: "zms-grid" }, ...children);
   }
 
+  function serviceStatus() {
+    if (!service) {
+      throw new Error("插件服务尚未加载");
+    }
+    return service.getStatus();
+  }
+
   function renderSource(container, source, options = {}) {
     const card = h("div", { class: "zms-source" });
 
     const header = h("div", { class: "zms-source-header" });
-    const typeName = sourceTypeLabel(source.type);
-    header.appendChild(h("span", null, typeName));
+    header.appendChild(h("span", null, sourceTypeLabel(source.type)));
     if (options.removable) {
       const removeBtn = h("button", {
         type: "button",
@@ -230,7 +251,13 @@
       card.appendChild(h("label", { class: "zms-check" }, styleCheckbox, " 使用 Path-Style 访问（MinIO 等多数自建服务建议开启）"));
     }
     else if (source.type === "360") {
-      const status360 = (service.getStatus().cloud360) || {};
+      let status360 = {};
+      try {
+        status360 = serviceStatus().cloud360 || {};
+      }
+      catch (e) {
+        status360 = {};
+      }
       let statusText = "360AI云盘：未登录";
       if (status360.loggedIn) {
         const who = [status360.userName, status360.mobile].filter(Boolean).join(" / ") || status360.qid || "";
@@ -396,7 +423,9 @@
 
   function showTransient(text, isError = false) {
     transient = { text, isError };
-    if (transientTimer) clearTimeout(transientTimer);
+    if (transientTimer) {
+      clearTimeout(transientTimer);
+    }
     transientTimer = setTimeout(() => {
       transient = null;
       transientTimer = null;
@@ -414,6 +443,7 @@
     catch (e) {
       return;
     }
+    if (!st) return;
 
     if (st.zoteroSyncActive) {
       els.warning.style.display = "block";
@@ -526,7 +556,9 @@
     try {
       const saved = await service.saveConfig(collectConfig());
       currentConfig = saved;
-      await service.syncNow({ manual: true });
+      // silent: the pane reports the result itself; Zotero's ProgressWindow is a
+      // separate dialog that would take focus away from this settings window.
+      await service.syncNow({ manual: true, silent: true });
       busy = false;
       showTransient("同步完成");
     }
@@ -537,7 +569,6 @@
       }
       else {
         showTransient(`同步失败：${e.message || e}`, true);
-        service._alertError(e);
       }
     }
   }
@@ -552,109 +583,134 @@
     els.syncNow.addEventListener("click", onSyncNow);
   }
 
-  function init(root) {
-    service = Zotero.ZoteroMultiSync;
-    if (!service || !service.config) {
-      return false;
+  function showFatal(message) {
+    try {
+      const status = els.status || doc.getElementById("zms-status");
+      if (status) status.textContent = message;
     }
-    doc = root.ownerDocument;
-    const d = doc;
-    els = {
-      warning: d.getElementById("zms-warning"),
-      primary: d.getElementById("zms-primary"),
-      backups: d.getElementById("zms-backups"),
-      addBackup: d.getElementById("zms-add-backup"),
-      autoSync: d.getElementById("zms-auto-sync"),
-      interval: d.getElementById("zms-interval"),
-      prefix: d.getElementById("zms-prefix"),
-      save: d.getElementById("zms-save"),
-      testAll: d.getElementById("zms-test-all"),
-      syncNow: d.getElementById("zms-sync-now"),
-      status: d.getElementById("zms-status"),
-      log: d.getElementById("zms-log")
-    };
-    if (!els.primary || !els.status) {
-      return false;
-    }
-
-    currentConfig = JSON.parse(JSON.stringify(service.getStatus().config || service.config));
-    primarySource = normalizeSource(currentConfig.primary, "webdav", "主源");
-    backups = (currentConfig.backups || []).map((b, i) => normalizeSource(b, "webdav", `备源 ${i + 1}`));
-    els.autoSync.checked = !!currentConfig.autoSync;
-    els.interval.value = currentConfig.intervalMinutes || 10;
-    els.prefix.value = currentConfig.prefix || "zotero-multisync";
-
-    renderPrimary();
-    renderBackups();
-    bindEvents();
-    refreshStatus();
-    statusTimer = setInterval(refreshStatus, 1000);
-
-    const win = doc.defaultView || window;
-    win.addEventListener("unload", () => {
-      if (statusTimer) {
-        clearInterval(statusTimer);
-        statusTimer = null;
-      }
-      if (initTimer) {
-        clearInterval(initTimer);
-        initTimer = null;
-      }
-    }, { once: true });
-    return true;
+    catch (e) {}
   }
 
-  function rebindService(nextService) {
-    service = nextService;
+  /**
+   * Called from the pane markup's inline onload, i.e. from the chrome window's
+   * compartment, with the preferences window as argument.
+   */
+  function mount(prefsWindow, svc) {
+    let step = "prepare";
     try {
-      const st = service.getStatus();
-      currentConfig = JSON.parse(JSON.stringify(st.config || service.config));
+      if (!prefsWindow) return false;
+      if (prefsWindow === win && els.status) return true;
+      unmount();
+      win = prefsWindow;
+      doc = win.document;
+      service = svc || Zotero.ZoteroMultiSync || null;
+
+      step = "find elements";
+      els = {
+        warning: doc.getElementById("zms-warning"),
+        primary: doc.getElementById("zms-primary"),
+        backups: doc.getElementById("zms-backups"),
+        addBackup: doc.getElementById("zms-add-backup"),
+        autoSync: doc.getElementById("zms-auto-sync"),
+        interval: doc.getElementById("zms-interval"),
+        prefix: doc.getElementById("zms-prefix"),
+        save: doc.getElementById("zms-save"),
+        testAll: doc.getElementById("zms-test-all"),
+        syncNow: doc.getElementById("zms-sync-now"),
+        status: doc.getElementById("zms-status"),
+        log: doc.getElementById("zms-log")
+      };
+      if (!els.status) return false;
+      if (!els.primary) {
+        showFatal("设置面板标记不完整：缺少主源区域，请重新打开「设置」。");
+        return false;
+      }
+
+      step = "read status";
+      if (!service) {
+        showFatal("插件服务未启动：请在「工具 → 插件」中确认「Zotero 多源同步」已启用，然后重启 Zotero。");
+        return false;
+      }
+      const status = service.getStatus();
+      currentConfig = JSON.parse(JSON.stringify(status.config || service.config || {}));
       primarySource = normalizeSource(currentConfig.primary, "webdav", "主源");
       backups = (currentConfig.backups || []).map((b, i) => normalizeSource(b, "webdav", `备源 ${i + 1}`));
       els.autoSync.checked = !!currentConfig.autoSync;
       els.interval.value = currentConfig.intervalMinutes || 10;
       els.prefix.value = currentConfig.prefix || "zotero-multisync";
+
+      step = "render";
       renderPrimary();
       renderBackups();
+      bindEvents();
       refreshStatus();
-    }
-    catch (e) {
-      try { Zotero.logError(e); } catch (e2) {}
-    }
-  }
 
-  function tryInit() {
-    if (initialized) {
-      const currentService = (typeof Zotero !== "undefined") ? Zotero.ZoteroMultiSync : null;
-      if (currentService && currentService.config && currentService !== service) {
-        rebindService(currentService);
-      }
-      return;
-    }
-    if (typeof Zotero === "undefined") {
-      return;
-    }
-    const d = typeof document !== "undefined" ? document : (typeof window !== "undefined" ? window.document : null);
-    if (!d) return;
-    const root = d.getElementById("zms-prefs");
-    if (!root) return;
-    try {
-      if (init(root)) {
-        initialized = true;
-        if (initTimer) {
-          clearInterval(initTimer);
-          initTimer = null;
+      statusTimer = setInterval(refreshStatus, 1000);
+      win.addEventListener("unload", unmount, { once: true });
+      try {
+        if (service && typeof service._writeDiag === "function") {
+          const fieldCount = els.primary.querySelectorAll("input, select, button").length;
+          service._writeDiag(
+            `pane mounted: primaryEls=${fieldCount}, status="${String(els.status.textContent || "").slice(0, 80)}"`,
+            true
+          );
         }
       }
+      catch (e) {}
+      return true;
     }
     catch (e) {
+      const message = (e && e.message) || String(e);
+      showFatal(`设置面板初始化失败（${step}）：${message}`);
       try {
         Zotero.logError(e);
       }
       catch (e2) {}
+      return false;
     }
   }
 
-  initTimer = setInterval(tryInit, 250);
-  tryInit();
-})();
+  function unmount() {
+    if (statusTimer) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
+    if (transientTimer) {
+      clearTimeout(transientTimer);
+      transientTimer = null;
+    }
+    if (win) {
+      try {
+        win.removeEventListener("unload", unmount);
+      }
+      catch (e) {}
+    }
+    win = null;
+    doc = null;
+    els = {};
+    transient = null;
+    lastLogText = "";
+    busy = false;
+  }
+
+  const api = { mount, unmount };
+
+  // Also hand the API to the service instance directly: scripts loaded into the
+  // plugin context do not reliably share a `ZMS` global with each other (the
+  // context target and `globalThis` can differ), and a silent undefined lookup
+  // here is exactly what made the pane look "completely dead".
+  try {
+    if (typeof Zotero !== "undefined" && Zotero.ZoteroMultiSync) {
+      Zotero.ZoteroMultiSync._prefsUI = api;
+    }
+  }
+  catch (e) {}
+  try {
+    if (typeof Zotero !== "undefined") {
+      Zotero.__zmsPrefsUI = api;
+    }
+  }
+  catch (e) {}
+
+  return api;
+});

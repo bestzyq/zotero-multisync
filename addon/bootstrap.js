@@ -50,7 +50,11 @@ async function startup({ id, version, rootURI }, reason) {
       "content/lib/webdav.js",
       "content/lib/s3.js",
       "content/zotero-adapter.js",
-      "content/service.js"
+      "content/service.js",
+      // Loaded into this same scope: the pane markup calls
+      // Zotero.ZoteroMultiSync.onPrefsLoad(window) from an inline attribute, and
+      // that resolves ZMS.PrefsUI in the plugin's own compartment.
+      "content/preferences.js"
     ];
     for (const script of scripts) {
       Services.scriptloader.loadSubScriptWithOptions(rootURI + script, {
@@ -58,6 +62,10 @@ async function startup({ id, version, rootURI }, reason) {
         ignoreCache: true
       });
     }
+    // Keep a reference to this instance so shutdown() can actually stop it.
+    // Without this, disabling or upgrading the plugin leaves the old service
+    // (observers, menu, timers and settings pane) running in the background.
+    pluginService = Zotero.ZoteroMultiSync || null;
     await Zotero.ZoteroMultiSync.startup({
       pluginID: id,
       version,

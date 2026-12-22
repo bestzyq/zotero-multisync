@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zotero 多源同步",
-  "version": "0.3.5",
+  "version": "0.3.7.14",
   "description": "以本机 Zotero 文库为准，一主双向、多备单向推送到 WebDAV / S3 兼容存储，不依赖 zotero.org 同步。",
   "author": "bestzyq",
   "homepage_url": "https://cnb.cool/bestzyq/zotero-multisync",

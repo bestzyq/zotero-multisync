@@ -1,12 +1,13 @@
 {
   "name": "zotero-multisync",
-  "version": "0.3.5",
+  "version": "0.3.7.14",
   "private": true,
   "license": "MIT",
   "description": "Zotero plugin for one-primary/multiple-backup sync over WebDAV and S3-compatible storage",
   "scripts": {
     "test": "node --test test/*.test.js",
     "build": "node scripts/build.mjs",
-    "build:updates": "node scripts/build-updates.mjs"
+    "build:updates": "node scripts/build-updates.mjs",
+    "selftest": "node scripts/selftest.mjs"
   }
 }

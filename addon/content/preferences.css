@@ -5,11 +5,6 @@
   color: var(--fill-primary, inherit);
 }
 
-.zms-root h2 {
-  margin: 0 0 6px 0;
-  font-size: 1.25em;
-}
-
 .zms-root h3 {
   margin: 0 0 10px 0;
   font-size: 1.05em;

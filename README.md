@@ -110,7 +110,7 @@
 环境：Node.js 24+，Linux（构建需要 `zip` 命令）
 
 ```bash
-npm test        # 运行 30 项自动化测试
+npm test        # 运行 33 项自动化测试
 npm run build   # 生成 dist/zotero-multisync-<version>.xpi
 npm run build:updates  # 生成更新清单 updates.json（需先 build）
 ```
