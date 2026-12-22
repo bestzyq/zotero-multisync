@@ -2,8 +2,8 @@
 
 一个为 Zotero 桌面端提供「一主多备」同步能力的插件：以本机个人文库为源头，主源双向合并，多个备源单向推送；支持 WebDAV、S3 兼容对象存储与 360AI云盘，不依赖 zotero.org 进行文献库同步。
 
-- 仓库：<https://cnb.cool/bestzyq/zotero-sync>
-- 发布页：<https://cnb.cool/bestzyq/zotero-sync/-/releases>
+- 仓库：<https://cnb.cool/bestzyq/zotero-multisync>
+- 发布页：<https://cnb.cool/bestzyq/zotero-multisync/-/releases>
 
 ## 功能特性
 
@@ -37,7 +37,7 @@
 
 ## 安装
 
-1. 打开 [Releases](https://cnb.cool/bestzyq/zotero-sync/-/releases)，下载最新的 `zotero-multisync-<version>.xpi`
+1. 打开 [Releases](https://cnb.cool/bestzyq/zotero-multisync/-/releases)，下载最新的 `zotero-multisync-<version>.xpi`
 2. Zotero：`工具 → 插件 → 齿轮 → 从文件安装插件`，选择该 `.xpi`
 3. **完全退出并重启 Zotero**
 4. 打开 `设置 → 多源同步`
